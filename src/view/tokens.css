@@ -1,0 +1,98 @@
+/* The card's only token sheet. Every value comes from the host's MCP Apps
+   style variables when the host sends them; the fallbacks follow T3 Code's
+   neutral dark theme, with a light twin. Components use the --v-* names only. */
+:root {
+  color-scheme: light dark;
+  --v-bg: var(--color-background-primary, #161618);
+  --v-bg-raised: var(--color-background-secondary, #1f1f22);
+  --v-bg-sunken: var(--color-background-tertiary, #121214);
+  --v-bg-hover: var(--color-background-ghost, rgba(255, 255, 255, 0.05));
+  --v-text: var(--color-text-primary, #ececee);
+  --v-text-2: var(--color-text-secondary, #a9a9b2);
+  --v-text-3: var(--color-text-tertiary, #85858f);
+  --v-border: var(--color-border-primary, #313136);
+  --v-border-2: var(--color-border-secondary, #26262a);
+  --v-ring: var(--color-ring-primary, #8ab4ff);
+  --v-inverse-bg: var(--color-background-inverse, #ececee);
+  --v-inverse-text: var(--color-text-inverse, #161618);
+  --v-info: var(--color-text-info, #8ab4ff);
+  --v-info-bg: var(--color-background-info, rgba(138, 180, 255, 0.12));
+  --v-success: var(--color-text-success, #6fcf97);
+  --v-success-bg: var(--color-background-success, rgba(111, 207, 151, 0.12));
+  --v-warning: var(--color-text-warning, #f2c94c);
+  --v-warning-bg: var(--color-background-warning, rgba(242, 201, 76, 0.12));
+  --v-danger: var(--color-text-danger, #ff8a80);
+  --v-danger-bg: var(--color-background-danger, rgba(255, 138, 128, 0.12));
+  --v-danger-border: var(--color-border-danger, #7a3a35);
+
+  --v-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --v-mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  --v-text-sm: var(--font-text-sm-size, 13px);
+  --v-text-md: var(--font-text-md-size, 14px);
+  --v-text-xs: var(--font-text-xs-size, 12px);
+  --v-heading: var(--font-heading-sm-size, 16px);
+  --v-medium: var(--font-weight-medium, 500);
+  --v-semibold: var(--font-weight-semibold, 600);
+
+  --v-radius-sm: var(--border-radius-sm, 6px);
+  --v-radius: var(--border-radius-md, 8px);
+  --v-radius-lg: var(--border-radius-lg, 12px);
+  --v-radius-full: var(--border-radius-full, 999px);
+
+  --v-space-1: 4px;
+  --v-space-2: 8px;
+  --v-space-3: 12px;
+  --v-space-4: 16px;
+  --v-space-5: 24px;
+  --v-space-6: 32px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --v-bg: var(--color-background-primary, #ffffff);
+    --v-bg-raised: var(--color-background-secondary, #f6f6f7);
+    --v-bg-sunken: var(--color-background-tertiary, #efeff1);
+    --v-bg-hover: var(--color-background-ghost, rgba(0, 0, 0, 0.04));
+    --v-text: var(--color-text-primary, #18181b);
+    --v-text-2: var(--color-text-secondary, #52525b);
+    --v-text-3: var(--color-text-tertiary, #6b6b74);
+    --v-border: var(--color-border-primary, #dcdce0);
+    --v-border-2: var(--color-border-secondary, #ebebee);
+    --v-ring: var(--color-ring-primary, #2563eb);
+    --v-inverse-bg: var(--color-background-inverse, #18181b);
+    --v-inverse-text: var(--color-text-inverse, #ffffff);
+    --v-info: var(--color-text-info, #1d4ed8);
+    --v-info-bg: var(--color-background-info, #e8effd);
+    --v-success: var(--color-text-success, #15803d);
+    --v-success-bg: var(--color-background-success, #e7f6ec);
+    --v-warning: var(--color-text-warning, #92400e);
+    --v-warning-bg: var(--color-background-warning, #fdf3dc);
+    --v-danger: var(--color-text-danger, #b42318);
+    --v-danger-bg: var(--color-background-danger, #fdecea);
+    --v-danger-border: var(--color-border-danger, #f3b8b2);
+  }
+}
+
+:root[data-theme="light"] {
+  --v-bg: var(--color-background-primary, #ffffff);
+  --v-bg-raised: var(--color-background-secondary, #f6f6f7);
+  --v-bg-sunken: var(--color-background-tertiary, #efeff1);
+  --v-bg-hover: var(--color-background-ghost, rgba(0, 0, 0, 0.04));
+  --v-text: var(--color-text-primary, #18181b);
+  --v-text-2: var(--color-text-secondary, #52525b);
+  --v-text-3: var(--color-text-tertiary, #6b6b74);
+  --v-border: var(--color-border-primary, #dcdce0);
+  --v-border-2: var(--color-border-secondary, #ebebee);
+  --v-ring: var(--color-ring-primary, #2563eb);
+  --v-inverse-bg: var(--color-background-inverse, #18181b);
+  --v-inverse-text: var(--color-text-inverse, #ffffff);
+  --v-info: var(--color-text-info, #1d4ed8);
+  --v-info-bg: var(--color-background-info, #e8effd);
+  --v-success: var(--color-text-success, #15803d);
+  --v-success-bg: var(--color-background-success, #e7f6ec);
+  --v-warning: var(--color-text-warning, #92400e);
+  --v-warning-bg: var(--color-background-warning, #fdf3dc);
+  --v-danger: var(--color-text-danger, #b42318);
+  --v-danger-bg: var(--color-background-danger, #fdecea);
+  --v-danger-border: var(--color-border-danger, #f3b8b2);
+}
