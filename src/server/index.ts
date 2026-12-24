@@ -28,6 +28,7 @@ import {
   type Card,
 } from "../shared/cards.js";
 import { summaryForAgent } from "./describe.js";
+import { INBOX_SCHEMAS, toInbox, type InboxKind } from "./inbox.js";
 import { resolveHtml, resolveMedia } from "./resolve.js";
 import { CardStore } from "./store.js";
 
@@ -179,6 +180,40 @@ export function createServer(store = new CardStore()): McpServer {
       _meta: ui,
     },
     async (input) => show({ ...base(input.id), kind: "free", data: input }),
+  );
+
+  // Inbox mode: the same card as Plannotator Inbox blocks, for answering away from the desk or from an
+  // agent whose host does not show MCP Apps. A plain tool with no view: the agent sends the result itself.
+  server.registerTool(
+    "card_for_inbox",
+    {
+      title: "Card for the Plannotator Inbox",
+      description:
+        "Turn a card into Plannotator Inbox blocks instead of showing it inline. Use when the user may answer later or from their phone, or when this host cannot show cards. Give `kind` (decision, form, proof, prototypes, plan or free) and `card`, the same input that kind's tool takes. Then send the returned body and attachments with your Plannotator Inbox tool (send_message: subject, body, attachments). Form fields become text questions, so check typed values yourself; a free card's form controls are shown but not read back.",
+      inputSchema: z.object({
+        kind: z.enum(Object.keys(INBOX_SCHEMAS) as [InboxKind, ...InboxKind[]]),
+        card: z.record(z.string(), z.unknown()).describe("The input the matching card tool takes"),
+      }),
+    },
+    async ({ kind, card }) => {
+      try {
+        const message = await toInbox(kind, card);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `Send this with your Plannotator Inbox tool (send_message), subject "${message.subject}"` +
+                (message.attachments.length ? `, attachments ${JSON.stringify(message.attachments)}` : "") +
+                `. Body:\n\n${message.body}`,
+            },
+          ],
+          structuredContent: message,
+        };
+      } catch (error) {
+        return { content: [{ type: "text" as const, text: `invalid card: ${(error as Error).message}` }], isError: true };
+      }
+    },
   );
 
   // App-only tools: the card view calls these; the model never sees them.

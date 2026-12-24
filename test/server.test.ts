@@ -1,6 +1,6 @@
 // End-to-end over MCP: a real client talks to the server in memory, calls the
 // card tools, and checks results, persistence and the plain-text fallback.
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,5 +146,103 @@ describe("formatAnswer", () => {
     const text = formatAnswer(card, { action: "decline", actionLabel: "Declined", note: "Ask me later" });
     expect(text).toContain("Declined");
     expect(text).toContain("Reason: Ask me later");
+  });
+});
+
+describe("inbox mode", () => {
+  const callInbox = async (kind: string, card: unknown) => {
+    const { client } = await connect(false);
+    return client.callTool({ name: "card_for_inbox", arguments: { kind, card } });
+  };
+
+  it("turns a decision into question blocks with the recommendation", async () => {
+    const res = await callInbox("decision", decision);
+    const msg = res.structuredContent as { subject: string; body: string; attachments: string[] };
+    expect(msg.subject).toBe("Storage");
+    expect(msg.body).toContain(":::question\nWhere?");
+    expect(msg.body).toContain("- [ ] R2\n");
+    expect(msg.body).toContain("Recommended: R2");
+    expect(msg.body).toContain(":::question-multi\nExtras?");
+  });
+
+  it("turns form fields into choice and text questions", async () => {
+    const res = await callInbox("form", {
+      title: "Page",
+      fields: [
+        { id: "plan", label: "Plan", type: "select", options: ["Free", "Pro"], default: "Pro" },
+        { id: "seats", label: "Seats", type: "number", min: 1, max: 50, default: 5 },
+        { id: "beta", label: "Beta?", type: "toggle", default: false },
+      ],
+    });
+    const body = (res.structuredContent as { body: string }).body;
+    expect(body).toContain(":::question\nPlan");
+    expect(body).toContain("Recommended: Pro");
+    expect(body).toContain(":::question-text\nSeats");
+    expect(body).toContain("between 1 and 50");
+    expect(body).toContain("Recommended: No");
+  });
+
+  it("writes inline prototypes to unique files and attaches them", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vikalpa home "));
+    process.env.VIKALPA_HOME = dir;
+    try {
+      const first = await callInbox("prototypes", {
+        id: "proto-test",
+        title: "Header",
+        variants: [
+          { label: "A", html: "<p>a1</p>", recommended: true },
+          { label: "B", html: "<p>b1</p>" },
+        ],
+      });
+      const second = await callInbox("prototypes", {
+        id: "proto-test",
+        title: "Header",
+        variants: [
+          { label: "A", html: "<p>a2</p>" },
+          { label: "A!", html: "<p>a3</p>" },
+        ],
+      });
+      const msg1 = first.structuredContent as { body: string; attachments: string[] };
+      const msg2 = second.structuredContent as { body: string; attachments: string[] };
+      const [a1, b1] = msg1.attachments;
+      const [a2, a3] = msg2.attachments;
+      expect(msg1.attachments).toHaveLength(2);
+      expect(msg2.attachments).toHaveLength(2);
+      expect(a1).toMatch(/\/inbox\/proto-test\/A-[0-9a-f]{8}\.html$/);
+      expect(b1).toMatch(/\/inbox\/proto-test\/B-[0-9a-f]{8}\.html$/);
+      expect(a2).toMatch(/\/inbox\/proto-test\/A-[0-9a-f]{8}\.html$/);
+      expect(a3).toMatch(/\/inbox\/proto-test\/A-[0-9a-f]{8}\.html$/);
+      expect(new Set([a1, a2, a3]).size).toBe(3);
+      expect(await readFile(a1!, "utf8")).toBe("<p>a1</p>");
+      expect(await readFile(a2!, "utf8")).toBe("<p>a2</p>");
+      expect(await readFile(a3!, "utf8")).toBe("<p>a3</p>");
+      expect(msg1.body).toContain(`    Prototype: ${a1!.replace(/ /g, "%20")}`);
+      expect(msg1.body).not.toMatch(/Prototype: .* /);
+    } finally {
+      delete process.env.VIKALPA_HOME;
+    }
+  });
+
+  it("turns a plan into a plan block, action items and an approval question", async () => {
+    const res = await callInbox("plan", {
+      title: "Ship it",
+      steps: [
+        { id: "a", title: "Build" },
+        { id: "b", title: "Sign in to Stripe", userTask: true, dependsOn: ["a"] },
+      ],
+    });
+    const body = (res.structuredContent as { body: string }).body;
+    const planBlock = body.match(/:::plan\n([\s\S]*?)\n:::/)?.[1] ?? "";
+    expect(planBlock).toContain("Ship it");
+    expect(planBlock).toContain("1. **Build**");
+    expect(planBlock).toContain("2. **Sign in to Stripe**");
+    expect(planBlock).toContain("(after 1)");
+    expect(body).toContain(":::action\nSign in to Stripe");
+    expect(body).toContain("Go ahead with this plan");
+  });
+
+  it("refuses an invalid card", async () => {
+    const res = await callInbox("decision", { title: "x", questions: [] });
+    expect(res.isError).toBe(true);
   });
 });
