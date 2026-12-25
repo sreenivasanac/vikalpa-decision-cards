@@ -1559,6 +1559,7 @@ fieldset:disabled {
 .pair-card {
   appearance: none;
   display: grid;
+  align-content: start;
   gap: 4px;
   padding: var(--v-space-3);
   text-align: left;
