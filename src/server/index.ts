@@ -29,7 +29,7 @@ import {
   type CardState,
 } from "../shared/cards.js";
 import { summaryForAgent, summaryForBrowser } from "./describe.js";
-import { InboxFollowUp } from "./followup.js";
+import { answeredInInbox, InboxFollowUp } from "./followup.js";
 import { INBOX_SCHEMAS, toInbox, type InboxKind } from "./inbox.js";
 import { resolveHtml, resolveMedia } from "./resolve.js";
 import { CardStore } from "./store.js";
@@ -80,6 +80,10 @@ export function createServer(store = new CardStore(), followUp = new InboxFollow
     if (!answer && threadId) {
       const text = await findAnswerInThread(threadId, cardId);
       if (text) answer = { action: /, action ([^)]+)\)\s*$/.exec(text)?.[1] ?? "submit", message: text, answeredAt: stored.card.createdAt };
+    }
+    // First answer counts: an answer in the Inbox copy locks the card too.
+    if (!answer && stored.inbox && !stored.inbox.resolved && (await answeredInInbox(stored.inbox.messageId))) {
+      answer = { action: "inbox", message: "Answered in the Plannotator Inbox.", answeredAt: stored.inbox.sentAt };
     }
     return {
       found: true,

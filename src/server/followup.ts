@@ -57,6 +57,18 @@ async function inboxCall(name: string, args: Record<string, unknown>): Promise<R
   }
 }
 
+/** Whether the person answered the Inbox copy: a reply of theirs in its thread. */
+export async function answeredInInbox(messageId: string): Promise<boolean> {
+  try {
+    const res = await inboxCall("read_thread", { message_id: messageId, format: "full" });
+    const messages = ((res.thread as { messages?: { author?: { kind?: string } }[] } | undefined)?.messages ?? []);
+    return messages.some((m) => m.author?.kind !== undefined && m.author.kind !== "agent");
+  } catch (error) {
+    console.error("vikalpa: inbox read:", (error as Error).message);
+    return false;
+  }
+}
+
 export class InboxFollowUp {
   private readonly timers = new Set<NodeJS.Timeout>();
 
