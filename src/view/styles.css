@@ -1023,3 +1023,37 @@ fieldset:disabled {
     justify-content: center;
   }
 }
+
+/* ---------- Notices and browser mode ---------- */
+.notice {
+  margin: 0 0 var(--v-space-2);
+  padding: var(--v-space-2) var(--v-space-3);
+  border-radius: var(--v-radius-sm);
+  background: var(--v-info-bg);
+  color: var(--v-text);
+  font-size: var(--v-text-sm);
+  max-width: 880px;
+}
+
+.standalone {
+  padding: var(--v-space-4);
+  display: grid;
+  gap: var(--v-space-3);
+  justify-content: center;
+}
+
+.standalone .card {
+  width: min(880px, calc(100vw - 2 * var(--v-space-4)));
+}
+
+/* "Not sure, explain": the question row's quiet second action. */
+.question-tools {
+  display: flex;
+  gap: var(--v-space-1);
+  align-items: center;
+}
+
+.explain-toggle[aria-pressed="true"] {
+  color: var(--v-text);
+  background: var(--v-info-bg);
+}

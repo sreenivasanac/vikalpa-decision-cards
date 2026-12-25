@@ -27,16 +27,20 @@ export function Form({ card, onSend, disabled }: { card: Extract<Card, { kind: "
   const fields = card.data.fields;
   const [values, setValues] = useState<FormAnswer>(() => Object.fromEntries(fields.map((f) => [f.id, initialValue(f)])));
   const set = (id: string, v: FormAnswer[string]) => setValues((prev) => ({ ...prev, [id]: v }));
+  // Fields the person marked "Not sure, explain": sent as a request to explain instead of a value.
+  const [explain, setExplain] = useState<string[]>([]);
+  const toggleExplain = (id: string) => setExplain((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   /** Checks required fields, number ranges and colour values; returns what to fix, or null. */
   const missing = () => {
     const empty = fields.filter((f) => {
-      if (!f.required) return false;
+      if (!f.required || explain.includes(f.id)) return false;
       const v = values[f.id];
       return v === undefined || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
     });
     if (empty.length) return `Fill in: ${empty.map((f) => f.label).join(", ")}`;
     for (const f of fields) {
+      if (explain.includes(f.id)) continue;
       const v = values[f.id];
       if (f.type === "number" && typeof v === "number") {
         if ((f.min !== undefined && v < f.min) || (f.max !== undefined && v > f.max)) {
@@ -55,13 +59,20 @@ export function Form({ card, onSend, disabled }: { card: Extract<Card, { kind: "
       card={card}
       disabled={disabled}
       onSend={onSend}
-      values={() => ({ kind: "form", value: values })}
+      values={() => ({ kind: "form", value: values, explain })}
       actions={[{ id: "submit", label: card.data.submitLabel ?? "Send", primary: true, blockedBy: missing }]}
     >
       <div className="section">
         <div className="fields">
           {fields.map((f) => (
-            <FieldInput key={f.id} f={f} value={values[f.id]} onChange={(v) => set(f.id, v)} />
+            <FieldInput
+              key={f.id}
+              f={f}
+              value={values[f.id]}
+              onChange={(v) => set(f.id, v)}
+              explain={explain.includes(f.id)}
+              onExplain={() => toggleExplain(f.id)}
+            />
           ))}
         </div>
       </div>
@@ -69,7 +80,19 @@ export function Form({ card, onSend, disabled }: { card: Extract<Card, { kind: "
   );
 }
 
-function FieldInput({ f, value, onChange }: { f: Field; value: FormAnswer[string]; onChange: (v: FormAnswer[string]) => void }) {
+function FieldInput({
+  f,
+  value,
+  onChange,
+  explain,
+  onExplain,
+}: {
+  f: Field;
+  value: FormAnswer[string];
+  onChange: (v: FormAnswer[string]) => void;
+  explain: boolean;
+  onExplain: () => void;
+}) {
   const id = `f-${f.id}`;
   const wide = f.type === "textarea" || f.type === "multiselect";
   const label = (
@@ -86,7 +109,23 @@ function FieldInput({ f, value, onChange }: { f: Field; value: FormAnswer[string
       ) : null}
     </span>
   );
-  const help = f.help ? <span className="field-help">{f.help}</span> : null;
+  const help = (
+    <span className="question-tools">
+      {f.help ? <span className="field-help">{f.help}</span> : null}
+      <button
+        type="button"
+        className="note-toggle explain-toggle"
+        aria-pressed={explain}
+        title="Ask the agent to explain this field more plainly"
+        onClick={(e) => {
+          e.preventDefault();
+          onExplain();
+        }}
+      >
+        {explain ? "✓ Not sure, explain" : "Not sure, explain"}
+      </button>
+    </span>
+  );
 
   if (f.type === "toggle") {
     return (

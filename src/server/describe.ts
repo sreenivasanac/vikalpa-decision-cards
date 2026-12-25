@@ -52,6 +52,7 @@ export function summaryForAgent(card: Card, uiSupported: boolean): string {
       `Showed the user an interactive ${card.kind} card "${card.data.title}" (card id ${card.cardId}).`,
       "End your turn now and wait. The user's answer arrives as their next message, starting with \"Card answer\".",
       "Do not repeat the card's questions in chat.",
+      `To revise it later, call again with replaces: "${card.cardId}".`,
     ].join(" ");
   }
   return [
@@ -59,4 +60,16 @@ export function summaryForAgent(card: Card, uiSupported: boolean): string {
     "",
     cardAsText(card),
   ].join("\n");
+}
+
+/** For browser mode: the card opened in T3 Code's side browser instead of inline. */
+export function summaryForBrowser(card: Card, url: string, opened: boolean): string {
+  return [
+    opened
+      ? `Opened an interactive ${card.kind} card "${card.data.title}" (card id ${card.cardId}) in the T3 Code browser beside this thread.`
+      : `Made an interactive ${card.kind} card "${card.data.title}" (card id ${card.cardId}), but could not open it in the T3 Code browser. Give the user this link in your reply: ${url}`,
+    "End your turn now and wait. The user's answer arrives as their next message, starting with \"Card answer\".",
+    "Do not repeat the card's questions in chat.",
+    `To revise it later, call again with replaces: "${card.cardId}".`,
+  ].join(" ");
 }

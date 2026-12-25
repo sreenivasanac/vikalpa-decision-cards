@@ -17,23 +17,27 @@ import {
 import { z } from "zod";
 import {
   CARD_META_KEY,
+  MAX_CARD_RESULT_BYTES,
   DecisionInput,
   FormInput,
   FreeCardInput,
   PlanInput,
   ProofInput,
   PrototypesInput,
-  CARD_ID_PATTERN,
   RESOURCE_URI,
   type Card,
+  type CardState,
 } from "../shared/cards.js";
-import { summaryForAgent } from "./describe.js";
+import { summaryForAgent, summaryForBrowser } from "./describe.js";
+import { InboxFollowUp } from "./followup.js";
 import { INBOX_SCHEMAS, toInbox, type InboxKind } from "./inbox.js";
 import { resolveHtml, resolveMedia } from "./resolve.js";
 import { CardStore } from "./store.js";
+import { findAnswerInThread, openInThreadBrowser, sendToThread, t3Available, t3ThreadId } from "./t3.js";
+import { CardWeb } from "./web.js";
 
 export const NAME = "vikalpa";
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The bundled single-file view, built by `pnpm build:view` into dist/view (also when run from src in tests). */
@@ -44,7 +48,7 @@ const VIEW_PATH = here.endsWith(join("src", "server"))
 const ENDING =
   " The card appears inline in the thread; after calling, end your turn and wait — the user's answer arrives as their next message.";
 
-export function createServer(store = new CardStore()): McpServer {
+export function createServer(store = new CardStore(), followUp = new InboxFollowUp(store)): McpServer {
   const server = new McpServer({ name: NAME, version: VERSION });
 
   const uiSupported = (): boolean => {
@@ -54,31 +58,75 @@ export function createServer(store = new CardStore()): McpServer {
     return Boolean(cap?.mimeTypes?.includes(RESOURCE_MIME_TYPE));
   };
 
+  const viewHtml = () => readFile(VIEW_PATH, "utf8");
+
   registerAppResource(server, "vikalpa card", RESOURCE_URI, { description: "Interactive vikalpa card" }, async () => ({
     contents: [
       {
         uri: RESOURCE_URI,
         mimeType: RESOURCE_MIME_TYPE,
-        text: await readFile(VIEW_PATH, "utf8"),
+        text: await viewHtml(),
         _meta: { ui: { prefersBorder: false } },
       },
     ],
   }));
 
-  /** Stores the card and returns the tool result the host renders. */
-  const show = async (card: Card) => {
-    await store.put(card);
+  /** Everything the card view needs to know about a card when it opens. The thread is checked for an answer the store missed. */
+  const stateOf = async (cardId: string): Promise<CardState> => {
+    const stored = await store.get(cardId);
+    if (!stored) return { found: false, card: null, answer: null, replacedBy: null, inbox: null };
+    let answer = stored.answer ?? null;
+    const threadId = t3ThreadId();
+    if (!answer && threadId) {
+      const text = await findAnswerInThread(threadId, cardId);
+      if (text) answer = { action: /, action ([^)]+)\)\s*$/.exec(text)?.[1] ?? "submit", message: text, answeredAt: stored.card.createdAt };
+    }
     return {
-      content: [{ type: "text" as const, text: summaryForAgent(card, uiSupported()) }],
-      structuredContent: { cardId: card.cardId, kind: card.kind, title: card.data.title },
-      _meta: { [CARD_META_KEY]: card },
+      found: true,
+      card: stored.card,
+      answer,
+      replacedBy: stored.replacedBy ?? null,
+      inbox: stored.inbox && !stored.inbox.resolved ? { sentAt: stored.inbox.sentAt } : null,
     };
   };
 
-  const base = (id: string | undefined) => ({
-    cardId: id ?? randomUUID(),
-    createdAt: new Date().toISOString(),
-  });
+  // Browser mode: only inside T3 Code, where the answer can be sent into the thread.
+  let web: CardWeb | undefined;
+  const browserMode = () => !uiSupported() && t3Available() && process.env.VIKALPA_BROWSER !== "off";
+
+  /** Stores the card, then shows it inline, in T3's side browser, or as plain text, depending on the host. */
+  const show = async (card: Card, input: { replaces?: string }) => {
+    await store.put(card, input);
+    if (input.replaces) {
+      await store.update(input.replaces, (s) => ({ ...s, replacedBy: card.cardId })).catch(() => undefined);
+    }
+    const structuredContent = { cardId: card.cardId, kind: card.kind, title: card.data.title };
+
+    if (uiSupported()) {
+      const result = {
+        content: [{ type: "text" as const, text: summaryForAgent(card, true) }],
+        structuredContent,
+        _meta: { [CARD_META_KEY]: card },
+      };
+      const tooBig = sizeProblem(card, result);
+      if (tooBig) return { content: [{ type: "text" as const, text: tooBig }], isError: true };
+      followUp.schedule(card);
+      return result;
+    }
+
+    if (browserMode()) {
+      const threadId = t3ThreadId()!;
+      web ??= new CardWeb(store, viewHtml, (text) => sendToThread(threadId, text), stateOf);
+      const url = await web.urlFor(card.cardId);
+      const opened = await openInThreadBrowser(url);
+      followUp.schedule(card);
+      return { content: [{ type: "text" as const, text: summaryForBrowser(card, url, opened) }], structuredContent };
+    }
+
+    return { content: [{ type: "text" as const, text: summaryForAgent(card, false) }], structuredContent };
+  };
+
+  const base = () => ({ cardId: randomUUID(), createdAt: new Date().toISOString() });
   const ui = { ui: { resourceUri: RESOURCE_URI } };
 
   registerAppTool(
@@ -100,7 +148,7 @@ export function createServer(store = new CardStore()): McpServer {
           options: await Promise.all(q.options.map(async (o) => ({ ...o, image: await resolveMedia(o.image) }))),
         })),
       );
-      return show({ ...base(input.id), kind: "decision", data: { ...input, questions } });
+      return show({ ...base(), kind: "decision", data: { ...input, questions } }, input);
     },
   );
 
@@ -115,7 +163,7 @@ export function createServer(store = new CardStore()): McpServer {
       inputSchema: FormInput,
       _meta: ui,
     },
-    async (input) => show({ ...base(input.id), kind: "form", data: input }),
+    async (input) => show({ ...base(), kind: "form", data: input }, input),
   );
 
   registerAppTool(
@@ -131,7 +179,7 @@ export function createServer(store = new CardStore()): McpServer {
     },
     async (input) => {
       const [before, after] = await Promise.all([resolveMedia(input.before), resolveMedia(input.after)]);
-      return show({ ...base(input.id), kind: "proof", data: { ...input, before, after } });
+      return show({ ...base(), kind: "proof", data: { ...input, before, after } }, input);
     },
   );
 
@@ -150,7 +198,7 @@ export function createServer(store = new CardStore()): McpServer {
       const variants = await Promise.all(
         input.variants.map(async (v) => ({ label: v.label, notes: v.notes, recommended: v.recommended, html: await resolveHtml(v) })),
       );
-      return show({ ...base(input.id), kind: "prototypes", data: { ...input, variants } });
+      return show({ ...base(), kind: "prototypes", data: { ...input, variants } }, input);
     },
   );
 
@@ -165,7 +213,7 @@ export function createServer(store = new CardStore()): McpServer {
       inputSchema: PlanInput,
       _meta: ui,
     },
-    async (input) => show({ ...base(input.id), kind: "plan", data: input }),
+    async (input) => show({ ...base(), kind: "plan", data: input }, input),
   );
 
   registerAppTool(
@@ -179,7 +227,7 @@ export function createServer(store = new CardStore()): McpServer {
       inputSchema: FreeCardInput,
       _meta: ui,
     },
-    async (input) => show({ ...base(input.id), kind: "free", data: input }),
+    async (input) => show({ ...base(), kind: "free", data: input }, input),
   );
 
   // Inbox mode: the same card as Plannotator Inbox blocks, for answering away from the desk or from an
@@ -219,26 +267,28 @@ export function createServer(store = new CardStore()): McpServer {
   // App-only tools: the card view calls these; the model never sees them.
   const appOnly = { ui: { resourceUri: RESOURCE_URI, visibility: ["app"] } };
 
+  // Read-only, so hosts such as T3 Code let the card call it without asking the person.
   registerAppTool(
     server,
     "vikalpa_card_state",
     {
       title: "Card state",
-      description: "Used by the card view to load a card and any saved answer.",
+      description: "Used by the card view to load a card, its answer, and whether it was replaced or copied to the Inbox.",
       inputSchema: z.object({ cardId: z.string() }),
+      annotations: { readOnlyHint: true },
       _meta: appOnly,
     },
     async ({ cardId }) => {
-      let stored;
+      let state: CardState;
       try {
-        stored = await store.get(cardId);
+        state = await stateOf(cardId);
       } catch (error) {
         console.error("vikalpa: could not read card", cardId, error);
         return { content: [{ type: "text" as const, text: `could not read card: ${(error as Error).message}` }], isError: true };
       }
       return {
-        content: [{ type: "text" as const, text: stored ? (stored.answer ? "answered" : "open") : "unknown card" }],
-        structuredContent: { found: Boolean(stored), card: stored?.card ?? null, answer: stored?.answer ?? null },
+        content: [{ type: "text" as const, text: state.found ? (state.answer ? "answered" : "open") : "unknown card" }],
+        structuredContent: state,
       };
     },
   );
@@ -268,6 +318,44 @@ export function createServer(store = new CardStore()): McpServer {
   );
 
   return server;
+}
+
+/**
+ * Says what to shrink when a card's tool result is over T3 Code's size limit
+ * (pictures and pages travel inside the result), or returns null when it fits.
+ */
+export function sizeProblem(card: Card, result: unknown): string | null {
+  const total = Buffer.byteLength(JSON.stringify(result));
+  if (total <= MAX_CARD_RESULT_BYTES) return null;
+  const kb = (n: number) => `${Math.round(n / 1024)} KB`;
+  const parts: [string, number][] = [];
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value ?? ""));
+  switch (card.kind) {
+    case "prototypes":
+      card.data.variants.forEach((v) => parts.push([`variant "${v.label}"`, size(v.html)]));
+      break;
+    case "decision":
+      card.data.questions.forEach((q) => q.options.forEach((o) => o.image && parts.push([`picture for "${o.label}"`, size(o.image)])));
+      break;
+    case "proof":
+      parts.push(["before", size(card.data.before)], ["after", size(card.data.after)]);
+      break;
+    case "free":
+      parts.push(["html body", size(card.data.html)]);
+      break;
+    default:
+      break;
+  }
+  const biggest = parts
+    .filter(([, n]) => n > 1024)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, n]) => `${name} ${kb(n)}`)
+    .join(", ");
+  return (
+    `Card not shown: it is ${kb(total)}, over the ${kb(MAX_CARD_RESULT_BYTES)} a card may be (T3 Code replaces bigger ones with an error).` +
+    (biggest ? ` Largest parts: ${biggest}.` : "") +
+    " Shrink it and call again: inline CSS instead of embedded fonts, SVG or small JPEG/WebP pictures instead of large PNGs, no base64 images inside prototypes, fewer variants per card, or split it into two cards."
+  );
 }
 
 async function main(): Promise<void> {

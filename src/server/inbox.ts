@@ -9,7 +9,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import {
-  CARD_ID_PATTERN,
   DecisionInput,
   FormInput,
   FreeCardInput,
@@ -50,7 +49,7 @@ class Builder {
     this.dir ??= join(inboxDir(), this.cardId);
     await mkdir(this.dir, { recursive: true });
     const safe = name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "page";
-    // Append a short UUID so repeated calls with the same card id or colliding labels never overwrite earlier HTML.
+    // Append a short UUID so colliding labels never overwrite each other's HTML.
     const path = join(this.dir, `${safe}-${randomUUID().slice(0, 8)}.html`);
     await writeFile(path, html, "utf8");
     this.attach(path);
@@ -78,11 +77,10 @@ class Builder {
 }
 
 /** Converts a card input of the given kind to an Inbox message. Throws on invalid input. */
-export async function toInbox(kind: InboxKind, raw: unknown): Promise<InboxMessage> {
+export async function toInbox(kind: InboxKind, raw: unknown, cardId: string = randomUUID()): Promise<InboxMessage> {
   const parsed = INBOX_SCHEMAS[kind].safeParse(raw);
   if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".") || "card"}: ${i.message}`).join("; "));
-  const card = parsed.data as { id?: string; title: string; intro?: string };
-  const cardId = card.id && CARD_ID_PATTERN.test(card.id) ? card.id : randomUUID();
+  const card = parsed.data as { title: string; intro?: string };
   const b = new Builder(cardId);
   const parts: string[] = [];
   if (card.intro) parts.push(card.intro.trim());

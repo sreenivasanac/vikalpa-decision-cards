@@ -40,7 +40,7 @@ export function Decision({ card, onSend, disabled }: { card: Extract<Card, { kin
 
   const answeredCount = questions.filter((q, i) => {
     const a = answers[keyOf(q, i)]!;
-    return a.selected.length > 0 || a.other.trim() !== "";
+    return a.selected.length > 0 || a.other.trim() !== "" || Boolean(a.explain);
   }).length;
 
   // Number keys pick options in the active question, unless typing.
@@ -87,6 +87,7 @@ export function Decision({ card, onSend, disabled }: { card: Extract<Card, { kin
           onToggle={(label) => toggle(q, i, label)}
           onOther={(other) => update(keyOf(q, i), q.multi ? { other } : { other, selected: other ? [] : answers[keyOf(q, i)]!.selected })}
           onNote={(note) => update(keyOf(q, i), { note })}
+          onExplain={() => update(keyOf(q, i), { explain: !answers[keyOf(q, i)]!.explain })}
         />
       ))}
     </Shell>
@@ -103,6 +104,7 @@ function QuestionBlock(props: {
   onToggle: (label: string) => void;
   onOther: (text: string) => void;
   onNote: (text: string) => void;
+  onExplain: () => void;
 }) {
   const { q, index, answer } = props;
   const [showNote, setShowNote] = useState(false);
@@ -181,11 +183,23 @@ function QuestionBlock(props: {
             onChange={(e) => props.onNote(e.target.value)}
           />
         </div>
-      ) : (
-        <button type="button" className="note-toggle" onClick={() => setShowNote(true)}>
-          + Add a note
+      ) : null}
+      <div className="question-tools">
+        {showNote || answer.note ? null : (
+          <button type="button" className="note-toggle" onClick={() => setShowNote(true)}>
+            + Add a note
+          </button>
+        )}
+        <button
+          type="button"
+          className="note-toggle explain-toggle"
+          aria-pressed={Boolean(answer.explain)}
+          title="Ask the agent to explain this question more plainly"
+          onClick={props.onExplain}
+        >
+          {answer.explain ? "✓ Not sure, explain" : "Not sure, explain"}
         </button>
-      )}
+      </div>
     </section>
   );
 }

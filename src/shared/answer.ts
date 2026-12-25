@@ -2,7 +2,8 @@
 // the thread as their next turn. Short, human-readable lines the agent can act on.
 import type { Card } from "./cards.js";
 
-export type DecisionAnswer = Record<string, { selected: string[]; other: string; note: string }>;
+/** `explain`: the person is not sure and wants the question explained more plainly. */
+export type DecisionAnswer = Record<string, { selected: string[]; other: string; note: string; explain?: boolean }>;
 export type FormAnswer = Record<string, string | number | boolean | string[] | undefined>;
 export type ProofAnswer = { comment: string };
 export type PrototypesAnswer = { selected: string[]; comments: Record<string, string> };
@@ -11,7 +12,7 @@ export type FreeAnswer = Record<string, string | string[]>;
 
 export type Values =
   | { kind: "decision"; value: DecisionAnswer }
-  | { kind: "form"; value: FormAnswer }
+  | { kind: "form"; value: FormAnswer; explain?: string[] }
   | { kind: "proof"; value: ProofAnswer }
   | { kind: "prototypes"; value: PrototypesAnswer }
   | { kind: "plan"; value: PlanAnswer }
@@ -25,6 +26,9 @@ export type Submission = {
   /** "Anything to add?" — or the reason when declining. */
   note: string;
 };
+
+/** What the agent reads for a question the person did not understand. */
+export const EXPLAIN_TEXT = "not sure, explain this question more plainly";
 
 const quote = (text: string) => `"${text.replace(/\s+/g, " ").trim()}"`;
 const indentNote = (text: string) => text.trim().split("\n").join("\n  ");
@@ -47,6 +51,7 @@ export function formatAnswer(card: Card, submission: Submission): string {
         return option?.recommended ? `${label} (recommended)` : label;
       });
       if (a?.other.trim()) picks.push(`something else: ${quote(a.other)}`);
+      if (a?.explain) picks.push(EXPLAIN_TEXT);
       const prefix = card.data.questions.length > 1 ? `${i + 1}. ${q.prompt} → ` : `${q.prompt} → `;
       lines.push(`${prefix}${picks.length ? picks.join("; ") : "(skipped)"}`);
       if (a?.note.trim()) lines.push(`  Note: ${indentNote(a.note)}`);
@@ -56,6 +61,10 @@ export function formatAnswer(card: Card, submission: Submission): string {
   if (values?.kind === "form" && card.kind === "form") {
     for (const f of card.data.fields) {
       const v = values.value[f.id];
+      if (values.explain?.includes(f.id)) {
+        lines.push(`- ${f.label}: ${EXPLAIN_TEXT}`);
+        continue;
+      }
       const shown =
         v === undefined || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0)
           ? "(blank)"
