@@ -8,8 +8,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createServer } from "../src/server/index.js";
 import { CardStore } from "../src/server/store.js";
+import { CardWeb } from "../src/server/web.js";
 import { formatAnswer } from "../src/shared/answer.js";
 import { CARD_META_KEY, RESOURCE_URI, type Card } from "../src/shared/cards.js";
+
+// Tests never reach a real T3 Code thread or the Inbox, even when run inside one.
+delete process.env.T3CODE_THREAD_ID;
+process.env.VIKALPA_INBOX_AFTER_MIN = "0";
 
 async function connect(withUi: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "vikalpa-test-"));
@@ -98,10 +103,50 @@ describe("vikalpa server", () => {
     expect(card.data.after).toMatchObject({ kind: "missing", reason: expect.stringContaining(".bin") });
   });
 
-  it("rejects a card id the store can't use instead of replacing it", async () => {
+  it("always makes a fresh card id, and marks a replaced card", async () => {
     const { client } = await connect(true);
-    const res = await client.callTool({ name: "ask_decision", arguments: { ...decision, id: "auth/step 1" } });
+    const first = await client.callTool({ name: "ask_decision", arguments: { ...decision, id: "same" } });
+    const firstId = (first.structuredContent as { cardId: string }).cardId;
+    expect(firstId).not.toBe("same");
+    const second = await client.callTool({ name: "ask_decision", arguments: { ...decision, replaces: firstId } });
+    const secondId = (second.structuredContent as { cardId: string }).cardId;
+    expect(secondId).not.toBe(firstId);
+    const state = await client.callTool({ name: "vikalpa_card_state", arguments: { cardId: firstId } });
+    expect((state.structuredContent as { replacedBy: string }).replacedBy).toBe(secondId);
+  });
+
+  it("lets the card read its state without asking the person (read-only tool)", async () => {
+    const { client } = await connect(true);
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === "vikalpa_card_state")!.annotations?.readOnlyHint).toBe(true);
+  });
+
+  it("refuses a card over T3 Code's size limit and names the largest part", async () => {
+    const { client } = await connect(true);
+    const big = `<p>${"x".repeat(240 * 1024)}</p>`;
+    const res = await client.callTool({
+      name: "show_prototypes",
+      arguments: { title: "Big", variants: [{ label: "Huge", html: big }, { label: "Small", html: "<p>s</p>" }] },
+    });
     expect(res.isError).toBe(true);
+    const text = (res.content as { text: string }[])[0]!.text;
+    expect(text).toMatch(/over the 230 KB/);
+    expect(text).toMatch(/variant "Huge" 240 KB/);
+    expect(res._meta?.[CARD_META_KEY]).toBeUndefined();
+  });
+
+  it("leaves the earlier card open when its replacement is refused for size", async () => {
+    const { client } = await connect(true);
+    const first = await client.callTool({ name: "ask_decision", arguments: decision });
+    const firstId = (first.structuredContent as { cardId: string }).cardId;
+    const big = `<p>${"x".repeat(240 * 1024)}</p>`;
+    const refused = await client.callTool({
+      name: "show_prototypes",
+      arguments: { title: "Big", replaces: firstId, variants: [{ label: "A", html: big }, { label: "B", html: "<p>b</p>" }] },
+    });
+    expect(refused.isError).toBe(true);
+    const state = await client.callTool({ name: "vikalpa_card_state", arguments: { cardId: firstId } });
+    expect((state.structuredContent as { replacedBy: string | null }).replacedBy).toBeNull();
   });
 
   it("records only one of two answers sent at once", async () => {
@@ -141,6 +186,15 @@ describe("formatAnswer", () => {
     expect(text).toContain("Where? → R2 (recommended)");
     expect(text).toContain("Note: EU region");
     expect(text).toContain("Note: thanks");
+  });
+  it("asks the agent to explain a question the person is not sure about", () => {
+    const text = formatAnswer(card, {
+      action: "submit",
+      actionLabel: "Send answer",
+      values: { kind: "decision", value: { q1: { selected: [], other: "", note: "", explain: true } } },
+      note: "",
+    });
+    expect(text).toContain("Where? → not sure, explain this question more plainly");
   });
   it("formats a decline with its reason", () => {
     const text = formatAnswer(card, { action: "decline", actionLabel: "Declined", note: "Ask me later" });
@@ -187,7 +241,6 @@ describe("inbox mode", () => {
     process.env.VIKALPA_HOME = dir;
     try {
       const first = await callInbox("prototypes", {
-        id: "proto-test",
         title: "Header",
         variants: [
           { label: "A", html: "<p>a1</p>", recommended: true },
@@ -195,7 +248,6 @@ describe("inbox mode", () => {
         ],
       });
       const second = await callInbox("prototypes", {
-        id: "proto-test",
         title: "Header",
         variants: [
           { label: "A", html: "<p>a2</p>" },
@@ -208,10 +260,10 @@ describe("inbox mode", () => {
       const [a2, a3] = msg2.attachments;
       expect(msg1.attachments).toHaveLength(2);
       expect(msg2.attachments).toHaveLength(2);
-      expect(a1).toMatch(/\/inbox\/proto-test\/A-[0-9a-f]{8}\.html$/);
-      expect(b1).toMatch(/\/inbox\/proto-test\/B-[0-9a-f]{8}\.html$/);
-      expect(a2).toMatch(/\/inbox\/proto-test\/A-[0-9a-f]{8}\.html$/);
-      expect(a3).toMatch(/\/inbox\/proto-test\/A-[0-9a-f]{8}\.html$/);
+      expect(a1).toMatch(/\/inbox\/[0-9a-f-]{36}\/A-[0-9a-f]{8}\.html$/);
+      expect(b1).toMatch(/\/inbox\/[0-9a-f-]{36}\/B-[0-9a-f]{8}\.html$/);
+      expect(a2).toMatch(/\/inbox\/[0-9a-f-]{36}\/A-[0-9a-f]{8}\.html$/);
+      expect(a3).toMatch(/\/inbox\/[0-9a-f-]{36}\/A-[0-9a-f]{8}\.html$/);
       expect(new Set([a1, a2, a3]).size).toBe(3);
       expect(await readFile(a1!, "utf8")).toBe("<p>a1</p>");
       expect(await readFile(a2!, "utf8")).toBe("<p>a2</p>");
@@ -244,5 +296,60 @@ describe("inbox mode", () => {
   it("refuses an invalid card", async () => {
     const res = await callInbox("decision", { title: "x", questions: [] });
     expect(res.isError).toBe(true);
+  });
+});
+
+describe("browser mode page", () => {
+  it("serves the card with its key, sends the answer once, and refuses other hosts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vikalpa-web-"));
+    const store = new CardStore(dir);
+    const card: Card = {
+      cardId: "11111111-2222-3333-4444-555555555555",
+      createdAt: new Date().toISOString(),
+      kind: "decision",
+      data: { title: "Pick </script><b>", questions: [{ id: "q1", prompt: "Which?", options: [{ label: "A" }] }] },
+    };
+    await store.put(card, {});
+    const sent: string[] = [];
+    const web = new CardWeb(
+      store,
+      async () => "<html><head></head><body></body></html>",
+      async (text) => {
+        sent.push(text);
+      },
+      async (id) => {
+        const s = await store.get(id);
+        return { found: Boolean(s), card: s?.card ?? null, answer: s?.answer ?? null, replacedBy: s?.replacedBy ?? null, inbox: null };
+      },
+    );
+    try {
+      const url = new URL(await web.urlFor(card.cardId));
+      const page = await fetch(url);
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain("window.__VIKALPA__=");
+      expect(html).not.toContain("</script><b>");
+
+      const noKey = await fetch(`${url.origin}${url.pathname}`);
+      expect(noKey.status).toBe(403);
+
+      const answerUrl = `${url.origin}${url.pathname}/answer${url.search}`;
+      const post = (message: string) =>
+        fetch(answerUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", message }) });
+      expect((await post("first")).status).toBe(200);
+      expect((await post("second")).status).toBe(409);
+      expect(sent).toEqual(["first"]);
+      expect((await store.get(card.cardId))?.answer?.message).toBe("first");
+
+      const replaced: Card = { ...card, cardId: "99999999-2222-3333-4444-555555555555" };
+      await store.put(replaced, {});
+      await store.update(replaced.cardId, (s) => ({ ...s, replacedBy: card.cardId }));
+      const replacedUrl = `${url.origin}/card/${replaced.cardId}/answer${url.search}`;
+      const late = await fetch(replacedUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", message: "late" }) });
+      expect(late.status).toBe(409);
+      expect(sent).toEqual(["first"]);
+    } finally {
+      web.close();
+    }
   });
 });

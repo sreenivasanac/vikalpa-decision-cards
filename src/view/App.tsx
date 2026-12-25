@@ -2,7 +2,7 @@
 // it, and on send posts the answer into the thread as the user's next message.
 import { useCallback, useEffect, useState } from "react";
 import { useApp, useHostStyles, type App as McpApp } from "@modelcontextprotocol/ext-apps/react";
-import { CARD_META_KEY, type Answer, type Card } from "../shared/cards.js";
+import { CARD_META_KEY, type Answer, type Card, type CardState } from "../shared/cards.js";
 import { formatAnswer, type Submission } from "../shared/answer.js";
 import { Decision } from "./kinds/Decision.js";
 import { Form } from "./kinds/Form.js";
@@ -24,13 +24,14 @@ function localAnswer(cardId: string): Answer | null {
   }
 }
 
-async function loadState(app: McpApp, cardId: string): Promise<{ card: Card | null; answer: Answer | null }> {
+/** Asks the server about the card. The tool is read-only, so hosts such as T3 Code don't ask the person first. */
+async function loadState(app: McpApp, cardId: string): Promise<CardState | null> {
   try {
     const res = await app.callServerTool({ name: "vikalpa_card_state", arguments: { cardId } });
-    const sc = res.structuredContent as { card?: Card | null; answer?: Answer | null } | undefined;
-    return { card: sc?.card ?? null, answer: sc?.answer ?? null };
+    if (res.isError) return null;
+    return (res.structuredContent as CardState | undefined) ?? null;
   } catch {
-    return { card: null, answer: null };
+    return null;
   }
 }
 
@@ -57,28 +58,39 @@ function CardHost({ app, result }: { app: McpApp; result: ToolResult }) {
   const cardId = String(result.structuredContent?.cardId ?? "");
   const [card, setCard] = useState<Card | null>((result._meta?.[CARD_META_KEY] as Card | undefined) ?? null);
   const [answer, setAnswer] = useState<Answer | null>(() => (cardId ? localAnswer(cardId) : null));
+  const [notice, setNotice] = useState<Notice>({ replacedBy: null, inbox: null });
   const [loaded, setLoaded] = useState(false);
 
-  // Hosts such as T3 Code ask the person to approve every call a card makes to
-  // its server, so the card only asks the server when the tool result arrived
-  // without the card (a host that drops result _meta). Answered state lives in
-  // localStorage, keyed by card id.
+  // The server knows what the card alone can't: an answer given on another
+  // device or after a reload (it reads the thread), a newer card that replaced
+  // this one, and an Inbox copy. Asked when the card opens and when it is shown again.
   useEffect(() => {
-    if (card || !cardId) {
+    if (!cardId) {
       setLoaded(true);
       return;
     }
     let live = true;
-    void loadState(app, cardId).then((state) => {
-      if (!live) return;
-      if (state.card) setCard(state.card);
-      if (state.answer) setAnswer(state.answer);
-      setLoaded(true);
-    });
+    // Only the newest refresh may update the card, so a slow earlier answer can't undo a later one.
+    let generation = 0;
+    const refresh = () => {
+      const mine = ++generation;
+      void loadState(app, cardId).then((state) => {
+        if (!live || mine !== generation) return;
+        if (state?.card) setCard((current) => current ?? state.card);
+        if (state?.answer) setAnswer((current) => current ?? state.answer);
+        if (state) setNotice({ replacedBy: state.replacedBy, inbox: state.inbox });
+        setLoaded(true);
+      });
+    };
+    refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, cardId]);
 
   const send = useCallback(
@@ -94,18 +106,31 @@ function CardHost({ app, result }: { app: McpApp; result: ToolResult }) {
       try {
         localStorage.setItem(localKey(card.cardId), JSON.stringify(saved));
       } catch {
-        // Storage can be blocked in a sandboxed frame; the card then shows as open again on reload.
+        // Storage can be blocked in a sandboxed frame; the server still finds the answer in the thread.
       }
     },
     [app, card],
   );
 
   if (!card) return <p className="loading">{loaded ? "This card is no longer available." : "Loading the card…"}</p>;
-  return <CardView card={card} answer={answer} onSend={send} />;
+  return <CardView card={card} answer={answer} notice={notice} onSend={send} />;
 }
 
-export function CardView({ card, answer, onSend }: { card: Card; answer: Answer | null; onSend: (s: Submission) => Promise<void> }) {
-  const disabled = Boolean(answer);
+export type Notice = Pick<CardState, "replacedBy" | "inbox">;
+
+export function CardView({
+  card,
+  answer,
+  notice,
+  onSend,
+}: {
+  card: Card;
+  answer: Answer | null;
+  notice?: Notice;
+  onSend: (s: Submission) => Promise<void>;
+}) {
+  const replaced = Boolean(notice?.replacedBy) && !answer;
+  const disabled = Boolean(answer) || replaced;
   const body = (() => {
     switch (card.kind) {
       case "decision":
@@ -122,13 +147,30 @@ export function CardView({ card, answer, onSend }: { card: Card; answer: Answer 
         return <Free card={card} onSend={onSend} disabled={disabled} />;
     }
   })();
-  if (!answer) return body;
-  return (
-    <div className="answered">
-      <div className="answered-head" role="status">
-        Sent {new Date(answer.answeredAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+  if (answer) {
+    return (
+      <div className="answered">
+        <div className="answered-head" role="status">
+          {answer.answeredAt
+            ? `Sent ${new Date(answer.answeredAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+            : "Answered"}
+        </div>
+        <pre>{answer.message.replace(/\n\n\(vikalpa card .*\)$/, "")}</pre>
       </div>
-      <pre>{answer.message.replace(/\n\n\(vikalpa card .*\)$/, "")}</pre>
-    </div>
+    );
+  }
+  return (
+    <>
+      {replaced ? (
+        <p className="notice" role="status">
+          The agent replaced this card with a newer one further down the thread. Answer that one instead.
+        </p>
+      ) : notice?.inbox ? (
+        <p className="notice" role="status">
+          A copy is also in your Plannotator Inbox. Answer in either place; the first answer counts.
+        </p>
+      ) : null}
+      {body}
+    </>
   );
 }

@@ -28,12 +28,14 @@ export type ResolvedMedia =
   | { kind: "text"; text: string; caption?: string }
   | { kind: "missing"; reason: string; caption?: string };
 
+// Card ids are always made by the server, one per call, so an answer can never
+// be confused with another card's. To follow up on a card, pass `replaces`.
 const common = {
-  id: z
+  replaces: z
     .string()
-    .regex(CARD_ID_PATTERN, "Use 1-80 letters, digits, - or _")
+    .regex(CARD_ID_PATTERN, "A card id from an earlier card's result")
     .optional()
-    .describe("Stable id; pass the same id again to revise a card in place. Omit for a new card."),
+    .describe("Card id of an earlier card this one replaces (a revised question). The earlier card then shows as replaced."),
   title: z.string().describe("Short title: the decision being made, e.g. 'Storage for uploads'"),
   intro: z.string().optional().describe("One or two sentences of context. Markdown **bold** and `code` allowed."),
 };
@@ -192,8 +194,23 @@ export type CardKind = Card["kind"];
 export type Answer = {
   action: string;
   message: string;
+  /** ISO time, or "" when only the fact is known (found in the thread or the Inbox). */
   answeredAt: string;
 };
+
+/** What the card view learns from the server when it opens (a read-only call). */
+export type CardState = {
+  found: boolean;
+  card: Card | null;
+  answer: Answer | null;
+  /** Id of the newer card that replaced this one. */
+  replacedBy: string | null;
+  /** Set when a copy of the card was also sent to the Plannotator Inbox. */
+  inbox: { sentAt: string } | null;
+};
+
+/** Largest tool result T3 Code shows: it replaces bigger ones (256 KB, counting _meta) with an error. Kept under with room to spare. */
+export const MAX_CARD_RESULT_BYTES = 230 * 1024;
 
 /** Metadata key on tool results that carries the resolved card to the view. */
 export const CARD_META_KEY = "vikalpa/card";
