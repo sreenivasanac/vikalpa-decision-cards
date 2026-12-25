@@ -8,6 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { answerHowTo, visualAsText } from "../shared/visualText.js";
 import {
   DecisionInput,
   FormInput,
@@ -111,15 +112,21 @@ export async function toInbox(kind: InboxKind, raw: unknown, cardId: string = ra
 type DecisionQuestion = z.infer<typeof DecisionInput>["questions"][number];
 
 async function decisionBlock(b: Builder, q: DecisionQuestion): Promise<string> {
-  const out = [q.multi ? ":::question-multi" : ":::question", line(q.prompt)];
+  // Ranking, rating, budgets and points have no Inbox control, so those become
+  // a text question that says how to answer and lists the options.
+  const how = answerHowTo(q);
+  const out = [how ? ":::question-text" : q.multi ? ":::question-multi" : ":::question", line(q.prompt)];
+  if (how) out.push("", how);
   if (q.tradeoff) out.push("", `Each choice notes where it sits on ${line(q.tradeoff.x)} and ${line(q.tradeoff.y)} (0-10).`);
+  if (q.visual) out.push("", ...visualAsText(q.visual).map((l) => line(l)));
   out.push("");
   for (const o of q.options) {
     const picture = o.image ? await b.media(o.image, o.label) : "";
     const place =
       q.tradeoff && o.x !== undefined && o.y !== undefined ? `${line(q.tradeoff.x)} ${o.x}, ${line(q.tradeoff.y)} ${o.y}` : "";
-    const after = [picture, line(o.description), place].filter(Boolean).join(" ");
-    out.push(`- [ ] ${line(o.label)}${after ? ` — ${after}` : ""}`);
+    const shown = o.visual ? visualAsText(o.visual).map((l) => line(l)).join("; ") : "";
+    const after = [picture, line(o.description), place, shown].filter(Boolean).join(" ");
+    out.push(`${how ? "-" : "- [ ]"} ${line(o.label)}${after ? ` — ${after}` : ""}`);
   }
   const recommended = q.options.filter((o) => o.recommended).map((o) => line(o.label));
   if (recommended.length) out.push("", `Recommended: ${recommended.join(", ")}`);

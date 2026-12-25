@@ -2,6 +2,7 @@
 // Each tool takes one of these inputs; the server resolves file paths and
 // stores the result as a `Card`, which the view renders.
 import { z } from "zod";
+import { Visual } from "./visuals.js";
 
 /** Card ids: also the file name of the stored card. */
 export const CARD_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
@@ -45,21 +46,44 @@ export const Option = z.object({
   description: z.string().optional(),
   recommended: z.boolean().optional().describe("Mark exactly one option per question as your recommendation"),
   image: Media.optional(),
+  visual: Visual.optional().describe("A chart, table, diagram, timeline or swatches drawn for this option alone"),
   x: z.number().min(0).max(10).optional().describe("Position on the trade-off chart's x axis (0-10)"),
   y: z.number().min(0).max(10).optional().describe("Position on the trade-off chart's y axis (0-10)"),
 });
 
-export const Question = z.object({
-  id: z.string().optional(),
-  prompt: z.string(),
-  multi: z.boolean().optional().describe("true lets the user pick several options"),
-  options: z.array(Option).min(1).max(8),
-  allowOther: z.boolean().optional().describe("Show a 'Something else' write-in (default true)"),
-  tradeoff: z
-    .object({ x: z.string(), y: z.string() })
-    .optional()
-    .describe("Axis labels for a 2-D trade-off chart; give each option x and y"),
-});
+/** How the person answers a question. */
+export const ANSWER_KINDS = ["pick", "rank", "rate", "budget", "pairs", "point"] as const;
+
+export const Question = z
+  .object({
+    id: z.string().optional(),
+    prompt: z.string(),
+    answer: z
+      .enum(ANSWER_KINDS)
+      .optional()
+      .describe(
+        "pick (default): choose one, or several with multi. rank: drag the options into order. rate: score each option (1 to scale). budget: share a total between the options. pairs: pick one of two, pair by pair, which builds a ranking. point: click where you want to sit on the trade-off chart.",
+      ),
+    multi: z.boolean().optional().describe("With pick: true lets the user pick several options"),
+    options: z.array(Option).min(1).max(8),
+    allowOther: z.boolean().optional().describe("Show a 'Something else' write-in (default true)"),
+    tradeoff: z
+      .object({ x: z.string(), y: z.string() })
+      .optional()
+      .describe("Axis labels for a 2-D trade-off chart; give each option x and y"),
+    visual: Visual.optional().describe("A chart, table, diagram, timeline or what-if calculator shown above the options, comparing them"),
+    scale: z.number().int().min(2).max(10).optional().describe("With rate: the top score (default 5)"),
+    budget: z
+      .object({ total: z.number().positive(), unit: z.string().optional() })
+      .optional()
+      .describe("With budget: what is shared out (default 100 points)"),
+  })
+  .superRefine((q, ctx) => {
+    if (q.answer === "point" && !q.tradeoff) ctx.addIssue({ code: "custom", message: "answer 'point' needs a tradeoff chart" });
+    if ((q.answer === "rank" || q.answer === "pairs" || q.answer === "budget") && q.options.length < 2) {
+      ctx.addIssue({ code: "custom", message: `answer '${q.answer}' needs at least two options` });
+    }
+  });
 
 export const DecisionInput = z.object({
   ...common,

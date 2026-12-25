@@ -4,8 +4,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Card, ResolvedDecision } from "../../shared/cards.js";
 import type { DecisionAnswer, Submission } from "../../shared/answer.js";
+import { Budget, Pairs, PointPick, Rank, Rate } from "../answers.js";
 import { Media } from "../Media.js";
 import { Shell } from "../Shell.js";
+import { Visual } from "../Visual.js";
 
 type Q = ResolvedDecision["questions"][number];
 
@@ -38,10 +40,19 @@ export function Decision({ card, onSend, disabled }: { card: Extract<Card, { kin
     setActive(i);
   };
 
-  const answeredCount = questions.filter((q, i) => {
-    const a = answers[keyOf(q, i)]!;
-    return a.selected.length > 0 || a.other.trim() !== "" || Boolean(a.explain);
-  }).length;
+  const answeredCount = questions.filter((q, i) => isAnswered(q, answers[keyOf(q, i)]!)).length;
+
+  /** A budget question with something shared out must add up to its total. */
+  const budgetProblem = () => {
+    for (const q of questions) {
+      if (q.answer !== "budget") continue;
+      const a = answers[keyOf(q, questions.indexOf(q))]!;
+      const used = Object.values(a.shares ?? {}).reduce((x, y) => x + y, 0);
+      const total = q.budget?.total ?? 100;
+      if (used > 0 && Math.abs(used - total) > total * 1e-9 && !a.explain) return `"${q.prompt}": share out all ${total}, not ${used}.`;
+    }
+    return null;
+  };
 
   // Number keys pick options in the active question, unless typing.
   useEffect(() => {
@@ -51,7 +62,7 @@ export function Decision({ card, onSend, disabled }: { card: Extract<Card, { kin
       if (target.closest("input[type=text], textarea, select, [contenteditable]")) return;
       const n = Number(e.key);
       const q = questions[active];
-      if (!q || !Number.isInteger(n) || n < 1 || n > q.options.length) return;
+      if (!q || (q.answer ?? "pick") !== "pick" || !Number.isInteger(n) || n < 1 || n > q.options.length) return;
       e.preventDefault();
       toggle(q, active, q.options[n - 1]!.label);
     };
@@ -71,7 +82,7 @@ export function Decision({ card, onSend, disabled }: { card: Extract<Card, { kin
           id: "submit",
           label: "Send answer",
           primary: true,
-          blockedBy: () => (answeredCount === 0 ? "Pick an option, write something else, or decline." : null),
+          blockedBy: () => (answeredCount === 0 ? "Answer at least one question, or decline." : budgetProblem()),
         },
       ]}
     >
@@ -88,6 +99,10 @@ export function Decision({ card, onSend, disabled }: { card: Extract<Card, { kin
           onOther={(other) => update(keyOf(q, i), q.multi ? { other } : { other, selected: other ? [] : answers[keyOf(q, i)]!.selected })}
           onNote={(note) => update(keyOf(q, i), { note })}
           onExplain={() => update(keyOf(q, i), { explain: !answers[keyOf(q, i)]!.explain })}
+          onPatch={(patch) => {
+            update(keyOf(q, i), patch);
+            setActive(i);
+          }}
         />
       ))}
     </Shell>
@@ -105,13 +120,20 @@ function QuestionBlock(props: {
   onOther: (text: string) => void;
   onNote: (text: string) => void;
   onExplain: () => void;
+  onPatch: (patch: Partial<DecisionAnswer[string]>) => void;
 }) {
   const { q, index, answer } = props;
   const [showNote, setShowNote] = useState(false);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const name = `q-${index}`;
   const allowOther = q.allowOther !== false;
-  const hasChart = q.tradeoff && q.options.some((o) => o.x !== undefined && o.y !== undefined);
+  const kind = q.answer ?? "pick";
+  const hasChart = kind !== "point" && q.tradeoff && q.options.some((o) => o.x !== undefined && o.y !== undefined);
+  // The same option keeps the same colour in every visual on the card.
+  const colorOf = (label: string, fallback: number) => {
+    const at = q.options.findIndex((o) => o.label === label);
+    return at >= 0 ? at : fallback;
+  };
 
   useEffect(() => {
     if (showNote) noteRef.current?.focus();
@@ -122,9 +144,17 @@ function QuestionBlock(props: {
       <p className="prompt" id={`${name}-prompt`}>
         {props.total > 1 ? <span className="muted">{index + 1}.</span> : null}
         <span>{q.prompt}</span>
-        <span className="prompt-hint">{q.multi ? "Pick any" : "Pick one"}</span>
+        <span className="prompt-hint">{HINT[kind] ?? (q.multi ? "Pick any" : "Pick one")}</span>
       </p>
-      {hasChart ? <Tradeoff q={q} selected={answer.selected} onPick={props.onToggle} /> : null}
+      {q.visual ? <Visual visual={q.visual} colorOf={colorOf} onInputs={(inputs) => props.onPatch({ inputs })} /> : null}
+      {hasChart ? <Tradeoff q={q} selected={answer.selected} onPick={kind === "pick" ? props.onToggle : undefined} /> : null}
+      {kind === "rank" ? <Rank q={q} answer={answer} onChange={props.onPatch} /> : null}
+      {kind === "rate" ? <Rate q={q} answer={answer} onChange={props.onPatch} /> : null}
+      {kind === "budget" ? <Budget q={q} answer={answer} onChange={props.onPatch} colorOf={colorOf} /> : null}
+      {kind === "pairs" ? <Pairs q={q} answer={answer} onChange={props.onPatch} /> : null}
+      {kind === "point" ? <PointPick q={q} answer={answer} onChange={props.onPatch} /> : null}
+      {kind !== "pick" ? <OptionVisuals q={q} colorOf={colorOf} /> : null}
+      {kind === "pick" ? (
       <div className="options" role={q.multi ? "group" : "radiogroup"} aria-labelledby={`${name}-prompt`}>
         {q.options.map((o, j) => {
           const selected = answer.selected.includes(o.label);
@@ -154,6 +184,11 @@ function QuestionBlock(props: {
                   <Media media={o.image} title={o.label} />
                 </span>
               ) : null}
+              {o.visual ? (
+                <span className="option-image">
+                  <Visual visual={o.visual} colorOf={(label, k) => colorOf(label, k)} />
+                </span>
+              ) : null}
             </label>
           );
         })}
@@ -171,6 +206,7 @@ function QuestionBlock(props: {
           </div>
         ) : null}
       </div>
+      ) : null}
       {showNote || answer.note ? (
         <div className="note-box">
           <textarea
@@ -205,7 +241,8 @@ function QuestionBlock(props: {
 }
 
 /** 2-D scatter of the options on the agent's two trade-off axes; points are clickable. */
-function Tradeoff({ q, selected, onPick }: { q: Q; selected: string[]; onPick: (label: string) => void }) {
+/** The trade-off chart; clicking a point picks it only on pick questions, elsewhere it is display only. */
+function Tradeoff({ q, selected, onPick }: { q: Q; selected: string[]; onPick?: (label: string) => void }) {
   const W = 400;
   const H = 300;
   const pad = { l: 34, r: 16, t: 14, b: 30 };
@@ -228,7 +265,7 @@ function Tradeoff({ q, selected, onPick }: { q: Q; selected: string[]; onPick: (
         const y = sy(o.y!);
         const anchor = x > W * 0.7 ? "end" : "start";
         return (
-          <g key={o.label} onClick={() => onPick(o.label)} style={{ cursor: "pointer" }}>
+          <g key={o.label} onClick={onPick ? () => onPick(o.label) : undefined} style={onPick ? { cursor: "pointer" } : undefined}>
             <circle className={`pt${isSel ? " is-selected" : ""}`} cx={x} cy={y} r={7} />
             <text className={`pt-label${isSel ? " is-selected" : ""}`} x={anchor === "end" ? x - 12 : x + 12} y={y + 4} textAnchor={anchor}>
               {o.label}
@@ -237,5 +274,49 @@ function Tradeoff({ q, selected, onPick }: { q: Q; selected: string[]; onPick: (
         );
       })}
     </svg>
+  );
+}
+
+const HINT: Record<string, string> = {
+  rank: "Drag into order",
+  rate: "Rate each",
+  budget: "Share it out",
+  pairs: "Pair by pair",
+  point: "Click a point",
+};
+
+/** Whether a question counts as answered, by its answer kind. */
+function isAnswered(q: Q, a: DecisionAnswer[string]): boolean {
+  if (a.explain || a.other.trim() !== "") return true;
+  switch (q.answer ?? "pick") {
+    case "rank":
+      return Boolean(a.order);
+    case "rate":
+      return Object.keys(a.ratings ?? {}).length > 0;
+    case "budget":
+      return Object.values(a.shares ?? {}).some((n) => n > 0);
+    case "pairs":
+      return Boolean(a.order);
+    case "point":
+      return Boolean(a.point);
+    default:
+      return a.selected.length > 0;
+  }
+}
+
+/** For answer kinds without option rows: each option's own picture or visual, labelled. */
+function OptionVisuals({ q, colorOf }: { q: Q; colorOf: (label: string, i: number) => number }) {
+  const withMedia = q.options.filter((o) => o.image || o.visual);
+  if (!withMedia.length) return null;
+  return (
+    <div className="option-visuals">
+      {withMedia.map((o) => (
+        <figure key={o.label}>
+          <figcaption>{o.label}</figcaption>
+          {o.image ? <Media media={o.image} title={o.label} /> : null}
+          {o.visual ? <Visual visual={o.visual} colorOf={colorOf} /> : null}
+        </figure>
+      ))}
+    </div>
   );
 }

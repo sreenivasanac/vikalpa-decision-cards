@@ -139,7 +139,9 @@ export function createServer(store = new CardStore(), followUp = new InboxFollow
     {
       title: "Ask a decision",
       description:
-        "Ask the user one or more multiple-choice questions on a card: single or multi-select, a recommended option, optional pictures per option, an optional 2-D trade-off chart, a 'Something else' write-in and a note field. Use instead of asking choices in prose." +
+        "Ask the user one or more questions on a card: single or multi-select, a recommended option, optional pictures per option, an optional 2-D trade-off chart, a 'Something else' write-in and a note field. Use instead of asking choices in prose. " +
+        "Show the numbers behind a choice with `visual` on the question (or on one option): bars (compare options on a few metrics), line (cost or speed over a range), table (feature yes/no/partial grid), diagram (boxes and arrows of a flow or architecture), timeline (phases, milestones), whatif (sliders feeding small formulas, e.g. monthly cost by users per option) or swatches (colours and fonts). Send data only; the card draws it in the host's theme. " +
+        "Pick how the user answers with `answer`: pick (default), rank (drag into order), rate (score each option), budget (share a total, e.g. 100 points or hours), pairs (one-of-two comparisons that build a ranking) or point (click where to sit on the trade-off chart). For a screen or layout choice use show_prototypes with HTML mockups instead." +
         ENDING,
       inputSchema: DecisionInput,
       _meta: ui,
