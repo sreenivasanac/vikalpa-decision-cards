@@ -30,6 +30,8 @@ function run(args: string[], stdin?: string, timeoutMs = 20_000): Promise<string
       else resolve(stdout);
     });
     if (stdin !== undefined) {
+      // A CLI that exits before reading everything breaks the pipe; reject instead of crashing the server.
+      child.stdin?.on("error", (error) => reject(new Error(`t3 ${args[0]} ${args[1]}: ${error.message}`)));
       child.stdin?.end(stdin);
     }
   });

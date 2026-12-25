@@ -70,14 +70,18 @@ function CardHost({ app, result }: { app: McpApp; result: ToolResult }) {
       return;
     }
     let live = true;
-    const refresh = () =>
+    // Only the newest refresh may update the card, so a slow earlier answer can't undo a later one.
+    let generation = 0;
+    const refresh = () => {
+      const mine = ++generation;
       void loadState(app, cardId).then((state) => {
-        if (!live) return;
+        if (!live || mine !== generation) return;
         if (state?.card) setCard((current) => current ?? state.card);
         if (state?.answer) setAnswer((current) => current ?? state.answer);
         if (state) setNotice({ replacedBy: state.replacedBy, inbox: state.inbox });
         setLoaded(true);
       });
+    };
     refresh();
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -147,7 +151,9 @@ export function CardView({
     return (
       <div className="answered">
         <div className="answered-head" role="status">
-          Sent {new Date(answer.answeredAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+          {answer.answeredAt
+            ? `Sent ${new Date(answer.answeredAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+            : "Answered"}
         </div>
         <pre>{answer.message.replace(/\n\n\(vikalpa card .*\)$/, "")}</pre>
       </div>

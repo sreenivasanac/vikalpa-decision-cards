@@ -194,6 +194,7 @@ export type CardKind = Card["kind"];
 export type Answer = {
   action: string;
   message: string;
+  /** ISO time, or "" when only the fact is known (found in the thread or the Inbox). */
   answeredAt: string;
 };
 

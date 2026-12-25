@@ -66,7 +66,7 @@ export function summaryForAgent(card: Card, uiSupported: boolean): string {
 export function summaryForBrowser(card: Card, url: string, opened: boolean): string {
   return [
     opened
-      ? `Opened an interactive ${card.kind} card "${card.data.title}" (card id ${card.cardId}) in the T3 Code browser beside this thread.`
+      ? `Opened an interactive ${card.kind} card "${card.data.title}" (card id ${card.cardId}) in the T3 Code browser beside this thread. If the user can't see it, give them this link: ${url}`
       : `Made an interactive ${card.kind} card "${card.data.title}" (card id ${card.cardId}), but could not open it in the T3 Code browser. Give the user this link in your reply: ${url}`,
     "End your turn now and wait. The user's answer arrives as their next message, starting with \"Card answer\".",
     "Do not repeat the card's questions in chat.",

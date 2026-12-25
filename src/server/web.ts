@@ -18,6 +18,7 @@ export class CardWeb {
   private server: Server | undefined;
   private port = 0;
   private readonly key = randomBytes(24).toString("hex");
+  private readonly inFlight = new Set<string>();
 
   constructor(
     private readonly store: CardStore,
@@ -86,14 +87,25 @@ export class CardWeb {
       if (typeof body.action !== "string" || typeof body.message !== "string" || !body.message.trim()) {
         return send(res, 400, "application/json", JSON.stringify({ error: "action and message are required" }));
       }
-      const stored = await this.store.get(cardId);
-      if (!stored) return send(res, 404, "application/json", JSON.stringify({ error: "unknown card" }));
-      if (stored.answer) return send(res, 409, "application/json", JSON.stringify({ error: "already answered", answer: stored.answer }));
-      // Send first: an answer is recorded only once it has reached the thread.
-      await this.deliver(body.message);
-      const answer = { action: body.action, message: body.message, answeredAt: new Date().toISOString() };
-      await this.store.answer(cardId, answer);
-      return send(res, 200, "application/json", JSON.stringify({ ok: true, answer }));
+      // One answer per card at a time, so two open tabs can't both reach the thread.
+      if (this.inFlight.has(cardId)) return send(res, 409, "application/json", JSON.stringify({ error: "an answer is already being sent" }));
+      this.inFlight.add(cardId);
+      try {
+        // The current state, not the page's: the card may since be answered (here, in the thread or the Inbox) or replaced.
+        const state = await this.stateOf(cardId);
+        if (!state.found) return send(res, 404, "application/json", JSON.stringify({ error: "unknown card" }));
+        if (state.answer) return send(res, 409, "application/json", JSON.stringify({ error: "already answered", answer: state.answer }));
+        if (state.replacedBy) {
+          return send(res, 409, "application/json", JSON.stringify({ error: "This card was replaced by a newer one. Answer that one instead." }));
+        }
+        // Send first: an answer is recorded only once it has reached the thread.
+        await this.deliver(body.message);
+        const answer = { action: body.action, message: body.message, answeredAt: new Date().toISOString() };
+        const saved = await this.store.answer(cardId, answer);
+        return send(res, 200, "application/json", JSON.stringify({ ok: true, answer: saved.existing ?? answer }));
+      } finally {
+        this.inFlight.delete(cardId);
+      }
     }
     return send(res, 405, "text/plain", "Method not allowed");
   }

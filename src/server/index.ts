@@ -79,11 +79,11 @@ export function createServer(store = new CardStore(), followUp = new InboxFollow
     const threadId = t3ThreadId();
     if (!answer && threadId) {
       const text = await findAnswerInThread(threadId, cardId);
-      if (text) answer = { action: /, action ([^)]+)\)\s*$/.exec(text)?.[1] ?? "submit", message: text, answeredAt: stored.card.createdAt };
+      if (text) answer = { action: /, action ([^)]+)\)\s*$/.exec(text)?.[1] ?? "submit", message: text, answeredAt: "" };
     }
     // First answer counts: an answer in the Inbox copy locks the card too.
     if (!answer && stored.inbox && !stored.inbox.resolved && (await answeredInInbox(stored.inbox.messageId))) {
-      answer = { action: "inbox", message: "Answered in the Plannotator Inbox.", answeredAt: stored.inbox.sentAt };
+      answer = { action: "inbox", message: "Answered in the Plannotator Inbox.", answeredAt: "" };
     }
     return {
       found: true,
@@ -100,22 +100,22 @@ export function createServer(store = new CardStore(), followUp = new InboxFollow
 
   /** Stores the card, then shows it inline, in T3's side browser, or as plain text, depending on the host. */
   const show = async (card: Card, input: { replaces?: string }) => {
+    const structuredContent = { cardId: card.cardId, kind: card.kind, title: card.data.title };
+    const inline = uiSupported()
+      ? { content: [{ type: "text" as const, text: summaryForAgent(card, true) }], structuredContent, _meta: { [CARD_META_KEY]: card } }
+      : undefined;
+    // Checked before anything is stored, so a refused replacement leaves the earlier card open.
+    const tooBig = inline && sizeProblem(card, inline);
+    if (tooBig) return { content: [{ type: "text" as const, text: tooBig }], isError: true };
+
     await store.put(card, input);
     if (input.replaces) {
       await store.update(input.replaces, (s) => ({ ...s, replacedBy: card.cardId })).catch(() => undefined);
     }
-    const structuredContent = { cardId: card.cardId, kind: card.kind, title: card.data.title };
 
-    if (uiSupported()) {
-      const result = {
-        content: [{ type: "text" as const, text: summaryForAgent(card, true) }],
-        structuredContent,
-        _meta: { [CARD_META_KEY]: card },
-      };
-      const tooBig = sizeProblem(card, result);
-      if (tooBig) return { content: [{ type: "text" as const, text: tooBig }], isError: true };
+    if (inline) {
       followUp.schedule(card);
-      return result;
+      return inline;
     }
 
     if (browserMode()) {

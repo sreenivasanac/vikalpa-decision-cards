@@ -51,9 +51,14 @@ export function formatAnswer(card: Card, submission: Submission): string {
         return option?.recommended ? `${label} (recommended)` : label;
       });
       if (a?.other.trim()) picks.push(`something else: ${quote(a.other)}`);
-      if (a?.explain) picks.push(EXPLAIN_TEXT);
       const prefix = card.data.questions.length > 1 ? `${i + 1}. ${q.prompt} → ` : `${q.prompt} → `;
-      lines.push(`${prefix}${picks.length ? picks.join("; ") : "(skipped)"}`);
+      // A question to explain is not answered yet: anything picked is only a leaning.
+      const shown = a?.explain
+        ? `${EXPLAIN_TEXT}${picks.length ? ` (leaning: ${picks.join("; ")})` : ""}`
+        : picks.length
+          ? picks.join("; ")
+          : "(skipped)";
+      lines.push(`${prefix}${shown}`);
       if (a?.note.trim()) lines.push(`  Note: ${indentNote(a.note)}`);
     });
   }

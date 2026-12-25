@@ -57,17 +57,23 @@ async function inboxCall(name: string, args: Record<string, unknown>): Promise<R
   }
 }
 
-/** Whether the person answered the Inbox copy: a reply of theirs in its thread. */
+/** Whether the person answered the Inbox copy: one of its questions carries their answer. */
 export async function answeredInInbox(messageId: string): Promise<boolean> {
   try {
     const res = await inboxCall("read_thread", { message_id: messageId, format: "full" });
-    const messages = ((res.thread as { messages?: { author?: { kind?: string } }[] } | undefined)?.messages ?? []);
-    return messages.some((m) => m.author?.kind !== undefined && m.author.kind !== "agent");
+    type Q = { state?: string; answer?: unknown };
+    const messages = (res.thread as { messages?: { questions?: Q[] }[] } | undefined)?.messages ?? [];
+    // Only an answer counts: a set-aside or reopened question is not one.
+    return messages.some((m) => (m.questions ?? []).some((q) => q.answer != null || q.state === "sent"));
   } catch (error) {
     console.error("vikalpa: inbox read:", (error as Error).message);
     return false;
   }
 }
+
+/** Tries for a failed send or withdrawal, a few minutes apart. */
+const RETRIES = 3;
+const RETRY_MS = 2 * 60_000;
 
 export class InboxFollowUp {
   private readonly timers = new Set<NodeJS.Timeout>();
@@ -87,10 +93,14 @@ export class InboxFollowUp {
     this.later(this.delayMs, () => this.sendIfOpen(card));
   }
 
-  private later(ms: number, fn: () => Promise<void>): void {
+  /** Runs `fn` after `ms`; a failure is tried again a few times (the send is idempotent by card id). */
+  private later(ms: number, fn: () => Promise<void>, attempt = 1): void {
     const timer = setTimeout(() => {
       this.timers.delete(timer);
-      fn().catch((error) => console.error("vikalpa: inbox copy:", (error as Error).message));
+      fn().catch((error) => {
+        console.error("vikalpa: inbox copy:", (error as Error).message);
+        if (attempt < RETRIES) this.later(RETRY_MS * attempt, fn, attempt + 1);
+      });
     }, ms);
     timer.unref();
     this.timers.add(timer);
@@ -125,7 +135,8 @@ export class InboxFollowUp {
     this.later(POLL_MS, async () => {
       const stored = await this.store.get(cardId);
       if (!stored?.inbox || stored.inbox.resolved) return;
-      if (stored.answer || (await findAnswerInThread(threadId, cardId))) {
+      // Withdraw it once the card is answered in the thread, or replaced by a newer card.
+      if (stored.answer || stored.replacedBy || (await findAnswerInThread(threadId, cardId))) {
         await inboxCall("resolve_message", { message_id: stored.inbox.messageId });
         await this.store.update(cardId, (s) => (s.inbox ? { ...s, inbox: { ...s.inbox, resolved: true } } : undefined));
         return;

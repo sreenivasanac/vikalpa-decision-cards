@@ -135,6 +135,20 @@ describe("vikalpa server", () => {
     expect(res._meta?.[CARD_META_KEY]).toBeUndefined();
   });
 
+  it("leaves the earlier card open when its replacement is refused for size", async () => {
+    const { client } = await connect(true);
+    const first = await client.callTool({ name: "ask_decision", arguments: decision });
+    const firstId = (first.structuredContent as { cardId: string }).cardId;
+    const big = `<p>${"x".repeat(240 * 1024)}</p>`;
+    const refused = await client.callTool({
+      name: "show_prototypes",
+      arguments: { title: "Big", replaces: firstId, variants: [{ label: "A", html: big }, { label: "B", html: "<p>b</p>" }] },
+    });
+    expect(refused.isError).toBe(true);
+    const state = await client.callTool({ name: "vikalpa_card_state", arguments: { cardId: firstId } });
+    expect((state.structuredContent as { replacedBy: string | null }).replacedBy).toBeNull();
+  });
+
   it("records only one of two answers sent at once", async () => {
     const { client } = await connect(true);
     const res = await client.callTool({ name: "ask_decision", arguments: decision });
@@ -305,7 +319,7 @@ describe("browser mode page", () => {
       },
       async (id) => {
         const s = await store.get(id);
-        return { found: Boolean(s), card: s?.card ?? null, answer: s?.answer ?? null, replacedBy: null, inbox: null };
+        return { found: Boolean(s), card: s?.card ?? null, answer: s?.answer ?? null, replacedBy: s?.replacedBy ?? null, inbox: null };
       },
     );
     try {
@@ -326,6 +340,14 @@ describe("browser mode page", () => {
       expect((await post("second")).status).toBe(409);
       expect(sent).toEqual(["first"]);
       expect((await store.get(card.cardId))?.answer?.message).toBe("first");
+
+      const replaced: Card = { ...card, cardId: "99999999-2222-3333-4444-555555555555" };
+      await store.put(replaced, {});
+      await store.update(replaced.cardId, (s) => ({ ...s, replacedBy: card.cardId }));
+      const replacedUrl = `${url.origin}/card/${replaced.cardId}/answer${url.search}`;
+      const late = await fetch(replacedUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", message: "late" }) });
+      expect(late.status).toBe(409);
+      expect(sent).toEqual(["first"]);
     } finally {
       web.close();
     }
