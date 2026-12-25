@@ -25,6 +25,16 @@
   --v-danger-bg: var(--color-background-danger, rgba(255, 138, 128, 0.12));
   --v-danger-border: var(--color-border-danger, #7a3a35);
 
+  /* Chart series, in fixed order (the validated 8-hue categorical palette, dark steps). */
+  --v-series-1: #338ced;
+  --v-series-2: #e76624;
+  --v-series-3: #00a888;
+  --v-series-4: #d28e05;
+  --v-series-5: #e24d8b;
+  --v-series-6: #0aac23;
+  --v-series-7: #9887ef;
+  --v-series-8: #eb6263;
+
   --v-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
   --v-mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
   --v-text-sm: var(--font-text-sm-size, 13px);
@@ -70,6 +80,15 @@
     --v-danger: var(--color-text-danger, #b42318);
     --v-danger-bg: var(--color-background-danger, #fdecea);
     --v-danger-border: var(--color-border-danger, #f3b8b2);
+
+    --v-series-1: #257de0;
+    --v-series-2: #f47230;
+    --v-series-3: #00b894;
+    --v-series-4: #f2a600;
+    --v-series-5: #ee7fac;
+    --v-series-6: #008a17;
+    --v-series-7: #6a4ce2;
+    --v-series-8: #ec4647;
   }
 }
 
@@ -95,4 +114,13 @@
   --v-danger: var(--color-text-danger, #b42318);
   --v-danger-bg: var(--color-background-danger, #fdecea);
   --v-danger-border: var(--color-border-danger, #f3b8b2);
+
+  --v-series-1: #257de0;
+  --v-series-2: #f47230;
+  --v-series-3: #00b894;
+  --v-series-4: #f2a600;
+  --v-series-5: #ee7fac;
+  --v-series-6: #008a17;
+  --v-series-7: #6a4ce2;
+  --v-series-8: #ec4647;
 }

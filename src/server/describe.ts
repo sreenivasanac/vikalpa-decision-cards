@@ -2,6 +2,7 @@
 // agent whose client cannot show MCP Apps gets the full questions as text so it
 // can ask the user in chat instead.
 import type { Card } from "../shared/cards.js";
+import { answerHowTo, visualAsText } from "../shared/visualText.js";
 
 export function cardAsText(card: Card): string {
   const lines: string[] = [`${card.data.title}`];
@@ -9,12 +10,15 @@ export function cardAsText(card: Card): string {
   switch (card.kind) {
     case "decision":
       card.data.questions.forEach((q, i) => {
-        lines.push("", `${i + 1}. ${q.prompt}${q.multi ? " (pick any)" : ""}`);
+        const how = answerHowTo(q);
+        lines.push("", `${i + 1}. ${q.prompt}${how ? ` ${how}` : q.multi ? " (pick any)" : ""}`);
+        if (q.visual) lines.push(...visualAsText(q.visual).map((l) => `   ${l}`));
         q.options.forEach((o, j) => {
           const letter = String.fromCharCode(97 + j);
           lines.push(`   ${letter}) ${o.label}${o.recommended ? " (recommended)" : ""}${o.description ? ` — ${o.description}` : ""}`);
+          if (o.visual) lines.push(...visualAsText(o.visual).map((l) => `      ${l}`));
         });
-        if (q.allowOther !== false) lines.push("   or something else");
+        if (q.allowOther !== false && !how) lines.push("   or something else");
       });
       break;
     case "form":
